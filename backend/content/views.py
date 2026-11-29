@@ -1,5 +1,6 @@
 from django.db.models import Prefetch
 from django.utils import timezone
+from django.utils.cache import patch_cache_control
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -111,4 +112,6 @@ class ShowListView(APIView):
                 }
             )
 
-        return Response({"shows": data})
+        response = Response({"shows": data})
+        patch_cache_control(response, max_age=60)
+        return response

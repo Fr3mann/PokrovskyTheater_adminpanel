@@ -183,6 +183,12 @@ class ShowApiTests(TestCase):
 
         self.assertEqual([show["id"] for show in shows], [self.show.id])
 
+    def test_catalog_is_cached_for_one_minute(self):
+        response = self.client.get("/api/shows/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "max-age=60")
+
     def test_canceled_and_past_sessions_are_excluded(self):
         available = self.make_session(price="1500.00")
         self.make_session(
@@ -214,6 +220,7 @@ class ShowApiTests(TestCase):
         self.assertEqual(first["dateLabel"], "19 дек, сб")
         self.assertEqual(first["time"], "19:00")
         self.assertEqual(first["month"], "dec")
+        self.assertEqual(first["year"], 2026)
         self.assertEqual(first["price"], 1500)
         self.assertEqual(second["price"], 1500.5)
         self.assertEqual(
