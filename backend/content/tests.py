@@ -53,23 +53,65 @@ class ValidateTicketUrlTests(SimpleTestCase):
             validate_ticket_url("http://bilet.mos.ru/event/123")
 
 
+def build_show(**overrides):
+    data = {
+        "title": "Анна Каренина",
+        "author": "Лев Толстой",
+        "director": "Режиссёр",
+        "stage": Show.Stage.MAIN,
+        "stage_label": "Основная сцена",
+        "age_group": Show.AgeGroup.ADULT,
+        "age_rating": "16+",
+        "duration": "3 часа",
+        "badge_text": "Премьера сезона",
+        "short_hook": "Анонс",
+        "description": "Описание",
+    }
+    data.update(overrides)
+    return Show(**data)
+
+
+class ShowConfigurationTests(SimpleTestCase):
+    def test_rating_and_highlight_note_are_removed(self):
+        field_names = {field.name for field in Show._meta.get_fields()}
+
+        self.assertNotIn("rating", field_names)
+        self.assertNotIn("highlight_note", field_names)
+
+    def test_image_is_labeled_as_poster(self):
+        self.assertEqual(Show._meta.get_field("image").verbose_name, "Постер")
+
+    def test_id_is_not_editable(self):
+        self.assertFalse(Show._meta.get_field("id").editable)
+
+    def test_badge_text_has_clear_label_and_examples(self):
+        field = Show._meta.get_field("badge_text")
+
+        self.assertEqual(field.verbose_name, "Подпись в карточке")
+        self.assertIn("Премьера сезона", field.help_text)
+
+
+class ShowGenerateIdTests(TestCase):
+    def test_id_is_generated_from_russian_title(self):
+        show = build_show(title="Анна Каренина")
+
+        show.save()
+
+        self.assertEqual(show.id, "anna-karenina")
+
+    def test_duplicate_title_receives_sequential_id(self):
+        build_show(id="anna-karenina").save()
+        duplicate = build_show()
+
+        duplicate.save()
+
+        self.assertEqual(duplicate.id, "anna-karenina-2")
+
+
 class SessionGenerateIdTests(TestCase):
     def test_two_sessions_on_same_moscow_day_receive_sequential_ids(self):
-        show = Show.objects.create(
-            id="karenina",
-            title="Анна Каренина",
-            author="Лев Толстой",
-            director="Режиссёр",
-            stage=Show.Stage.MAIN,
-            stage_label="Основная сцена",
-            age_group=Show.AgeGroup.ADULT,
-            age_rating="16+",
-            duration="3 часа",
-            badge_text="",
-            short_hook="Анонс",
-            description="Описание",
-            highlight_note="Особенность",
-        )
+        show = build_show(id="karenina")
+        show.save()
         session_datetime = timezone.make_aware(
             datetime(2026, 12, 19, 19, 0),
             timezone.get_default_timezone(),

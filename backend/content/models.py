@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
+from django.utils.text import slugify
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 
@@ -15,6 +16,16 @@ ALLOWED_TICKET_HOSTS = {"bilet.mos.ru", "tickets-external.mos.ru"}
 POSTER_FORMATS = {"JPEG", "PNG", "WEBP"}
 POSTER_RATIO = 16 / 9
 POSTER_MAX_WIDTH = 1600
+CYRILLIC_TRANSLITERATION = str.maketrans(
+    {
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e",
+        "ё": "e", "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k",
+        "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
+        "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "ts",
+        "ч": "ch", "ш": "sh", "щ": "sch", "ъ": "", "ы": "y", "ь": "",
+        "э": "e", "ю": "yu", "я": "ya",
+    }
+)
 
 
 def validate_ticket_url(value):
@@ -35,12 +46,12 @@ def convert_poster_to_webp(upload):
         upload.seek(0)
         with Image.open(upload) as source:
             if source.format not in POSTER_FORMATS:
-                raise ValidationError("Афиша должна быть изображением JPG, PNG или WebP.")
+                raise ValidationError("Постер должна быть изображением JPG, PNG или WebP.")
             source.load()
             poster = ImageOps.exif_transpose(source)
             width, height = poster.size
             if not height or abs(width / height - POSTER_RATIO) > POSTER_RATIO * 0.01:
-                raise ValidationError("Афиша должна иметь соотношение сторон 16:9.")
+                raise ValidationError("Постер должна иметь соотношение сторон 16:9.")
             if poster.mode not in {"RGB", "RGBA"}:
                 mode = "RGBA" if "transparency" in poster.info else "RGB"
                 poster = poster.convert(mode)
@@ -54,7 +65,7 @@ def convert_poster_to_webp(upload):
         raise
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise ValidationError(
-            "Не удалось обработать афишу. Загрузите корректный JPG, PNG или WebP."
+            "Не удалось обработать постер. Загрузите корректный JPG, PNG или WebP."
         ) from exc
 
     filename = Path(upload.name or "poster").stem or "poster"
@@ -70,7 +81,7 @@ class Show(models.Model):
         ADULT = "adult", "Взрослым"
         KIDS = "kids", "Детям"
 
-    id = models.SlugField("ID", max_length=100, primary_key=True)
+    id = models.SlugField("ID", max_length=100, primary_key=True, editable=False)
     title = models.CharField("Название", max_length=255)
     author = models.CharField("Автор", max_length=255)
     director = models.CharField("Постановщик", max_length=255)
@@ -83,12 +94,14 @@ class Show(models.Model):
     duration = models.CharField("Продолжительность", max_length=100)
     is_premiere = models.BooleanField("Премьера", default=False)
     pushkin_card = models.BooleanField("Пушкинская карта", default=False)
-    rating = models.CharField("Рейтинг", max_length=10, blank=True, default="")
-    badge_text = models.CharField("Текст значка", max_length=255)
+    badge_text = models.CharField(
+        "Подпись в карточке",
+        max_length=255,
+        help_text="Например: «Премьера сезона», «Хит театра», «Для всей семьи».",
+    )
     short_hook = models.CharField("Короткий анонс", max_length=300)
     description = models.TextField("Полное описание")
-    highlight_note = models.TextField("Особенность спектакля")
-    image = models.ImageField("Афиша", upload_to="posters/", blank=True)
+    image = models.ImageField("Постер", upload_to="posters/", blank=True)
     is_published = models.BooleanField("Опубликован", default=False)
 
     class Meta:
@@ -100,13 +113,29 @@ class Show(models.Model):
     def __str__(self):
         return self.title
 
+    def save(self, *args, **kwargs):
+        if not self.id:
+            self.id = self.generate_id()
+        super().save(*args, **kwargs)
+
+    def generate_id(self):
+        transliterated_title = self.title.lower().translate(CYRILLIC_TRANSLITERATION)
+        base_id = slugify(transliterated_title)[:100] or "show"
+        candidate = base_id
+        suffix = 2
+        while type(self)._default_manager.filter(pk=candidate).exists():
+            suffix_text = f"-{suffix}"
+            candidate = f"{base_id[:100 - len(suffix_text)]}{suffix_text}"
+            suffix += 1
+        return candidate
+
     def clean(self):
-        # Валидация и конвертация афиш выполняются через формы админки; при
+        # Валидация и конвертация постеров выполняются через формы админки; при
         # программном создании на этапах 3–4 необходимо явно вызвать full_clean().
         super().clean()
         errors = {}
         if self.is_published and not self.image:
-            errors["image"] = "Для публикации спектакля необходимо загрузить афишу."
+            errors["image"] = "Для публикации спектакля необходимо загрузить постер."
         upload = getattr(self.image, "_file", None)
         if self.image and isinstance(upload, UploadedFile):
             try:

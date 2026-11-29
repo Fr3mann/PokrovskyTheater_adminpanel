@@ -1,0 +1,150 @@
+{% extends "admin/base_site.html" %}
+
+{% block title %}Аналитика | Покровка.Театр{% endblock %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    .period-form {
+      display: flex;
+      align-items: end;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-block: 1rem 2rem;
+    }
+    .period-control {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .period-control select,
+    .period-form button {
+      font: inherit;
+      min-block-size: 2.5rem;
+    }
+    .report-section {
+      margin-block-end: 2rem;
+    }
+    .table-scroll {
+      max-inline-size: 100%;
+      max-block-size: 70vh;
+      overflow: auto;
+    }
+    .table-scroll table {
+      border-collapse: separate;
+      border-spacing: 0;
+      inline-size: 100%;
+    }
+    .table-scroll caption {
+      padding-block-end: 0.5rem;
+      text-align: left;
+      font-weight: 600;
+    }
+    .table-scroll th,
+    .table-scroll td {
+      padding: 0.5rem;
+      text-align: left;
+    }
+    .table-scroll thead th {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 1;
+      background: var(--header-bg, #f8f8f8);
+    }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <h1>Аналитика</h1>
+  <form method="get" action="{% url 'analytics:report' %}" class="period-form">
+    <div class="period-control">
+      <label for="period">Период отчёта</label>
+      <select name="period" id="period">
+        <option value="day" {% if report.period == 'day' %}selected{% endif %}>Последние 24 часа</option>
+        <option value="week" {% if report.period == 'week' %}selected{% endif %}>Последние 7 дней</option>
+        <option value="month" {% if report.period == 'month' %}selected{% endif %}>Последние 30 дней</option>
+      </select>
+    </div>
+    <button type="submit" class="button">Показать отчёт</button>
+  </form>
+
+  <p>{{ report.period_label }}: с {{ report.start|date:"d.m.Y H:i" }} по {{ report.end|date:"d.m.Y H:i" }} (Europe/Moscow).</p>
+
+  <section class="report-section">
+    <h2>Пользователи</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Сводка пользователей">
+      <table>
+        <caption>Показатели пользователей за выбранный период</caption>
+        <thead>
+          <tr><th scope="col">Показатель</th><th scope="col">Количество</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Всего пользователей</th><td>{{ report.total_users }}</td></tr>
+          <tr><th scope="row">Новые пользователи</th><td>{{ report.new_users }}</td></tr>
+          <tr><th scope="row">Активные пользователи</th><td>{{ report.active_users }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="report-section">
+    <h2>Воронка</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Воронка событий">
+      <table>
+        <caption>Уникальные пользователи и конверсии за выбранный период</caption>
+        <thead>
+          <tr>
+            <th scope="col">Событие</th>
+            <th scope="col">Пользователи</th>
+            <th scope="col">view / open</th>
+            <th scope="col">click / view</th>
+            <th scope="col">click / open</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Открытие приложения</th><td>{{ report.funnel.open }}</td><td>—</td><td>—</td><td>—</td></tr>
+          <tr><th scope="row">Просмотр спектакля</th><td>{{ report.funnel.view }}</td><td>{{ report.funnel.view_open|floatformat:2 }}%</td><td>—</td><td>—</td></tr>
+          <tr><th scope="row">Переход к покупке</th><td>{{ report.funnel.click }}</td><td>—</td><td>{{ report.funnel.click_view|floatformat:2 }}%</td><td>{{ report.funnel.click_open|floatformat:2 }}%</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="report-section">
+    <h2>Популярные спектакли</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Топ спектаклей по просмотрам">
+      <table>
+        <caption>Топ-10 по событиям view_show</caption>
+        <thead>
+          <tr><th scope="col">Спектакль</th><th scope="col">Просмотры</th></tr>
+        </thead>
+        <tbody>
+          {% for row in report.top_viewed %}
+            <tr><th scope="row">{{ row.title }}</th><td>{{ row.count }}</td></tr>
+          {% empty %}
+            <tr><td colspan="2">Нет данных за выбранный период.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="report-section">
+    <h2>Переходы к покупке</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Топ спектаклей по переходам к покупке">
+      <table>
+        <caption>Топ-10 по событиям click_buy</caption>
+        <thead>
+          <tr><th scope="col">Спектакль</th><th scope="col">Переходы</th></tr>
+        </thead>
+        <tbody>
+          {% for row in report.top_clicked %}
+            <tr><th scope="row">{{ row.title }}</th><td>{{ row.count }}</td></tr>
+          {% empty %}
+            <tr><td colspan="2">Нет данных за выбранный период.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endblock %}

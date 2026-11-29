@@ -13,6 +13,7 @@ from config.settings import *  # noqa: E402, F403
 
 DEBUG = False
 ALLOWED_HOSTS = ["testserver"]
+BOT_TOKEN = "test-only-bot-token"
 
 DATABASES = {
     "default": {
