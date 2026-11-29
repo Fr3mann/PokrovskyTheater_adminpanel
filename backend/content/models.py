@@ -16,6 +16,7 @@ ALLOWED_TICKET_HOSTS = {"bilet.mos.ru", "tickets-external.mos.ru"}
 POSTER_FORMATS = {"JPEG", "PNG", "WEBP"}
 POSTER_RATIO = 16 / 9
 POSTER_MAX_WIDTH = 1600
+PERSON_PHOTO_MAX_WIDTH = 800
 CYRILLIC_TRANSLITERATION = str.maketrans(
     {
         "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e",
@@ -46,12 +47,12 @@ def convert_poster_to_webp(upload):
         upload.seek(0)
         with Image.open(upload) as source:
             if source.format not in POSTER_FORMATS:
-                raise ValidationError("Постер должна быть изображением JPG, PNG или WebP.")
+                raise ValidationError("Постер должен быть изображением JPG, PNG или WebP.")
             source.load()
             poster = ImageOps.exif_transpose(source)
             width, height = poster.size
             if not height or abs(width / height - POSTER_RATIO) > POSTER_RATIO * 0.01:
-                raise ValidationError("Постер должна иметь соотношение сторон 16:9.")
+                raise ValidationError("Постер должен иметь соотношение сторон 16:9.")
             if poster.mode not in {"RGB", "RGBA"}:
                 mode = "RGBA" if "transparency" in poster.info else "RGB"
                 poster = poster.convert(mode)
@@ -72,37 +73,89 @@ def convert_poster_to_webp(upload):
     return ContentFile(output.getvalue(), name=f"{filename}.webp")
 
 
+def convert_person_photo_to_webp(upload):
+    """Фото персоны: без требования 16:9, ширина до 800 px, WebP."""
+    output = BytesIO()
+    try:
+        upload.seek(0)
+        with Image.open(upload) as source:
+            if source.format not in POSTER_FORMATS:
+                raise ValidationError("Фотография должна быть JPG, PNG или WebP.")
+            source.load()
+            photo = ImageOps.exif_transpose(source)
+            if photo.mode not in {"RGB", "RGBA"}:
+                mode = "RGBA" if "transparency" in photo.info else "RGB"
+                photo = photo.convert(mode)
+            width, height = photo.size
+            if width > PERSON_PHOTO_MAX_WIDTH:
+                resized_height = round(height * PERSON_PHOTO_MAX_WIDTH / width)
+                photo = photo.resize(
+                    (PERSON_PHOTO_MAX_WIDTH, resized_height), Image.Resampling.LANCZOS
+                )
+            photo.save(output, format="WEBP", quality=85)
+    except ValidationError:
+        raise
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+        raise ValidationError(
+            "Не удалось обработать фотографию. Загрузите корректный JPG, PNG или WebP."
+        ) from exc
+
+    filename = Path(upload.name or "person").stem or "person"
+    return ContentFile(output.getvalue(), name=f"{filename}.webp")
+
+
+class Person(models.Model):
+    name = models.CharField("ФИО", max_length=255)
+    photo = models.ImageField("Фотография", upload_to="persons/", blank=True)
+
+    class Meta:
+        db_table = "persons"
+        verbose_name = "Персона"
+        verbose_name_plural = "Персонал"
+        ordering = ("name",)
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        # Конвертация фото вызывается через формы админки; при программном
+        # создании необходимо явно вызвать full_clean().
+        super().clean()
+        upload = getattr(self.photo, "_file", None)
+        if self.photo and isinstance(upload, UploadedFile):
+            self.photo = convert_person_photo_to_webp(upload)
+
+
 class Show(models.Model):
     class Stage(models.TextChoices):
         MAIN = "main", "Основная сцена"
         SMALL = "small", "Малая сцена"
 
-    class AgeGroup(models.TextChoices):
-        ADULT = "adult", "Взрослым"
-        KIDS = "kids", "Детям"
-
     id = models.SlugField("ID", max_length=100, primary_key=True, editable=False)
     title = models.CharField("Название", max_length=255)
-    author = models.CharField("Автор", max_length=255)
-    director = models.CharField("Постановщик", max_length=255)
     stage = models.CharField("Сцена", max_length=5, choices=Stage.choices)
     stage_label = models.CharField("Название сцены для отображения", max_length=255)
-    age_group = models.CharField(
-        "Возрастная группа", max_length=5, choices=AgeGroup.choices
-    )
     age_rating = models.CharField("Возрастное ограничение", max_length=10)
-    duration = models.CharField("Продолжительность", max_length=100)
     is_premiere = models.BooleanField("Премьера", default=False)
     pushkin_card = models.BooleanField("Пушкинская карта", default=False)
     badge_text = models.CharField(
         "Подпись в карточке",
         max_length=255,
-        help_text="Например: «Премьера сезона», «Хит театра», «Для всей семьи».",
+        blank=True,
+        default="",
+        help_text="Например: «Премьера сезона», «Хит театра». Можно оставить пустым.",
     )
     short_hook = models.CharField("Короткий анонс", max_length=300)
     description = models.TextField("Полное описание")
     image = models.ImageField("Постер", upload_to="posters/", blank=True)
     is_published = models.BooleanField("Опубликован", default=False)
+    persons = models.ManyToManyField(
+        Person,
+        through="ShowPerson",
+        related_name="shows",
+        verbose_name="Персонал",
+        blank=True,
+    )
 
     class Meta:
         db_table = "shows"
@@ -146,6 +199,43 @@ class Show(models.Model):
             raise ValidationError(errors)
 
 
+class ShowPerson(models.Model):
+    class Role(models.TextChoices):
+        ACTOR = "actor", "Актёр"
+        DIRECTOR = "director", "Постановщик"
+        AUTHOR = "author", "Автор"
+
+    show = models.ForeignKey(
+        Show,
+        on_delete=models.CASCADE,
+        related_name="show_persons",
+        verbose_name="Спектакль",
+    )
+    person = models.ForeignKey(
+        Person,
+        on_delete=models.CASCADE,
+        related_name="show_roles",
+        verbose_name="Персона",
+    )
+    role = models.CharField("Роль", max_length=8, choices=Role.choices)
+    order = models.PositiveSmallIntegerField("Порядок", default=0)
+
+    class Meta:
+        db_table = "show_persons"
+        verbose_name = "Участник"
+        verbose_name_plural = "Персонал спектакля"
+        ordering = ("order", "id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("show", "person", "role"),
+                name="unique_show_person_role",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.person} — {self.get_role_display()}"
+
+
 class Session(models.Model):
     class Status(models.TextChoices):
         AVAILABLE = "available", "Билеты доступны"
@@ -163,8 +253,13 @@ class Session(models.Model):
     status = models.CharField(
         "Статус", max_length=9, choices=Status.choices, default=Status.AVAILABLE
     )
-    price = models.IntegerField(
-        "Цена, ₽", null=True, blank=True, validators=[MinValueValidator(0)]
+    price = models.DecimalField(
+        "Цена, ₽",
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
     )
     ticket_url = models.URLField(
         "Ссылка на билеты", max_length=500, validators=[validate_ticket_url]

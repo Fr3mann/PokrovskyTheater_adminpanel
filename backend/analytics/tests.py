@@ -42,13 +42,9 @@ def make_show(show_id="hamlet", title="Гамлет"):
     return Show.objects.create(
         id=show_id,
         title=title,
-        author="Автор",
-        director="Режиссёр",
         stage=Show.Stage.MAIN,
         stage_label="Основная сцена",
-        age_group=Show.AgeGroup.ADULT,
         age_rating="16+",
-        duration="2 часа",
         short_hook="Анонс",
         description="Описание",
     )
