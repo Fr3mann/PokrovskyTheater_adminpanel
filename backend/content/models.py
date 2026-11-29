@@ -136,6 +136,11 @@ class Show(models.Model):
     stage = models.CharField("Сцена", max_length=5, choices=Stage.choices)
     stage_label = models.CharField("Название сцены для отображения", max_length=255)
     age_rating = models.CharField("Возрастное ограничение", max_length=10)
+    genre = models.CharField("Жанр", max_length=100, blank=True, default="")
+    duration = models.CharField(
+        "Длительность", max_length=100, blank=True, default="",
+        help_text="Например: «2 ч 45 мин · 1 антракт».",
+    )
     is_premiere = models.BooleanField("Премьера", default=False)
     pushkin_card = models.BooleanField("Пушкинская карта", default=False)
     badge_text = models.CharField(
@@ -218,6 +223,10 @@ class ShowPerson(models.Model):
         verbose_name="Персона",
     )
     role = models.CharField("Роль", max_length=8, choices=Role.choices)
+    character_name = models.CharField(
+        "Имя персонажа", max_length=255, blank=True, default="",
+        help_text="Отображается для актёров в составе спектакля.",
+    )
     order = models.PositiveSmallIntegerField("Порядок", default=0)
 
     class Meta:

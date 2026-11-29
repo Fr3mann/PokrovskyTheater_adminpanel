@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -81,11 +83,15 @@ class ShowConfigurationTests(SimpleTestCase):
         self.assertNotIn("rating", field_names)
         self.assertNotIn("highlight_note", field_names)
 
-    def test_duration_and_age_group_are_removed(self):
+    def test_age_group_is_removed(self):
         field_names = {field.name for field in Show._meta.get_fields()}
 
-        self.assertNotIn("duration", field_names)
         self.assertNotIn("age_group", field_names)
+
+    def test_presentation_fields_are_optional(self):
+        self.assertTrue(Show._meta.get_field("genre").blank)
+        self.assertTrue(Show._meta.get_field("duration").blank)
+        self.assertTrue(ShowPerson._meta.get_field("character_name").blank)
 
     def test_image_is_labeled_as_poster(self):
         self.assertEqual(Show._meta.get_field("image").verbose_name, "Постер")
@@ -159,6 +165,12 @@ class ShowApiTests(TestCase):
             datetime(2026, 12, 19, 19, 0),
             timezone.get_default_timezone(),
         )
+        clock = patch(
+            "content.views.timezone.now",
+            return_value=self.session_datetime - timedelta(days=1),
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def make_session(self, **overrides):
         data = {
@@ -219,6 +231,7 @@ class ShowApiTests(TestCase):
 
         self.assertEqual(first["dateLabel"], "19 дек, сб")
         self.assertEqual(first["time"], "19:00")
+        self.assertEqual(first["startsAt"], "2026-12-19T19:00:00+03:00")
         self.assertEqual(first["month"], "dec")
         self.assertEqual(first["year"], 2026)
         self.assertEqual(first["price"], 1500)
@@ -231,6 +244,7 @@ class ShowApiTests(TestCase):
         author = Person.objects.create(name="Лев Толстой")
         director = Person.objects.create(name="Дмитрий Бикбаев")
         actor = Person.objects.create(name="Актёр Иванов")
+        another_actor = Person.objects.create(name="Актёр Петров")
         ShowPerson.objects.create(
             show=self.show, person=author, role=ShowPerson.Role.AUTHOR
         )
@@ -238,7 +252,11 @@ class ShowApiTests(TestCase):
             show=self.show, person=director, role=ShowPerson.Role.DIRECTOR
         )
         ShowPerson.objects.create(
-            show=self.show, person=actor, role=ShowPerson.Role.ACTOR
+            show=self.show, person=actor, role=ShowPerson.Role.ACTOR, order=2,
+        )
+        ShowPerson.objects.create(
+            show=self.show, person=another_actor, role=ShowPerson.Role.ACTOR,
+            character_name="Алексей Каренин", order=1,
         )
 
         shows = self.get_shows()
@@ -246,8 +264,56 @@ class ShowApiTests(TestCase):
         self.assertEqual(shows[0]["author"], "Лев Толстой")
         self.assertEqual(shows[0]["director"], "Дмитрий Бикбаев")
         self.assertEqual(
-            shows[0]["actors"], [{"name": "Актёр Иванов", "photo": None}]
+            shows[0]["actors"],
+            [
+                {"name": "Актёр Петров", "role": "Алексей Каренин", "photo": None},
+                {"name": "Актёр Иванов", "role": "", "photo": None},
+            ],
         )
+
+    def test_changes_saved_in_admin_reach_the_public_api(self):
+        self.client.force_login(get_user_model().objects.create_superuser(username="editor"))
+        self.show.image.save("test-poster.webp", make_png(1600, 900), save=True)
+        actor = Person.objects.create(name="Актёр Иванов")
+        member = ShowPerson.objects.create(show=self.show, person=actor, role=ShowPerson.Role.ACTOR)
+        session = self.make_session()
+
+        response = self.client.post(f"/admin/content/show/{self.show.pk}/change/", {
+            "title": self.show.title,
+            "stage": self.show.stage,
+            "stage_label": self.show.stage_label,
+            "age_rating": self.show.age_rating,
+            "genre": "Драма",
+            "duration": "2 ч 45 мин · 1 антракт",
+            "short_hook": self.show.short_hook,
+            "description": self.show.description,
+            "is_published": "on",
+            "show_persons-TOTAL_FORMS": "1",
+            "show_persons-INITIAL_FORMS": "1",
+            "show_persons-0-id": member.pk,
+            "show_persons-0-show": self.show.pk,
+            "show_persons-0-person": actor.pk,
+            "show_persons-0-role": "actor",
+            "show_persons-0-character_name": "Каренин",
+            "show_persons-0-order": "1",
+            "sessions-TOTAL_FORMS": "1",
+            "sessions-INITIAL_FORMS": "1",
+            "sessions-0-id": session.pk,
+            "sessions-0-show": self.show.pk,
+            "sessions-0-datetime_0": "01.01.2027",
+            "sessions-0-datetime_1": "19:30",
+            "sessions-0-status": "available",
+            "sessions-0-ticket_url": session.ticket_url,
+            "_save": "Сохранить",
+        })
+        self.assertRedirects(response, "/admin/content/show/", fetch_redirect_response=False)
+
+        show, = self.get_shows()
+        self.assertEqual(show["genre"], "Драма")
+        self.assertEqual(show["duration"], "2 ч 45 мин · 1 антракт")
+        self.assertEqual(show["actors"][0]["role"], "Каренин")
+        self.assertEqual(show["sessions"][0]["id"], session.pk)
+        self.assertEqual(show["sessions"][0]["startsAt"], "2027-01-01T19:30:00+03:00")
 
     def test_image_is_absolute_url(self):
         self.show.image.save("test-poster.webp", make_png(1600, 900), save=True)
