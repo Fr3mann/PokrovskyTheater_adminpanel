@@ -4,8 +4,7 @@
 PostgreSQL, публичный API афиши, загрузка изображений и сбор аналитики.
 
 Mini App находится в отдельном репозитории:
-[`PokrovskyTheater_bot`](https://github.com/Fr3mann/PokrovskyTheater_bot),
-ветка `develop`.
+[`PokrovskyTheater_bot`](https://github.com/Fr3mann/PokrovskyTheater_bot).
 
 ## Возможности
 
