@@ -12,7 +12,7 @@ class SessionInline(admin.TabularInline):
 class ShowPersonInline(admin.TabularInline):
     model = ShowPerson
     extra = 1
-    fields = ("role", "person", "order")
+    fields = ("role", "person", "character_name", "order")
     autocomplete_fields = ("person",)
     verbose_name = "Участник"
     verbose_name_plural = "Персонал (актёры, постановщики, авторы)"

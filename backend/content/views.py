@@ -29,6 +29,7 @@ def serialize_session(session):
     local_datetime = timezone.localtime(session.datetime)
     return {
         "id": session.id,
+        "startsAt": local_datetime.isoformat(),
         "month": MONTH_KEYS[local_datetime.month - 1],
         "year": local_datetime.year,
         "dateLabel": (
@@ -83,6 +84,8 @@ class ShowListView(APIView):
                     "stage": show.stage,
                     "stageLabel": show.stage_label,
                     "ageRating": show.age_rating,
+                    "genre": show.genre,
+                    "duration": show.duration,
                     "isPremiere": show.is_premiere,
                     "pushkinCard": show.pushkin_card,
                     "badgeText": show.badge_text,
@@ -96,6 +99,7 @@ class ShowListView(APIView):
                     "actors": [
                         {
                             "name": membership.person.name,
+                            "role": membership.character_name,
                             "photo": (
                                 request.build_absolute_uri(membership.person.photo.url)
                                 if membership.person.photo
